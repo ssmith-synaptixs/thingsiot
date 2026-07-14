@@ -59,6 +59,7 @@ public class AuthControllerTest extends AbstractControllerTest {
         updateSecuritySettings(securitySettings -> {
             securitySettings.getPasswordPolicy().setMaximumLength(72);
             securitySettings.getPasswordPolicy().setForceUserToResetPasswordIfNotValid(false);
+            securitySettings.setUserActivationTokenTtl(24);
         });
     }
 
@@ -292,6 +293,41 @@ public class AuthControllerTest extends AbstractControllerTest {
                 .put("activateToken", newActivationToken)
                 .put("password", "wefewe")).andExpect(status().isOk());
         assertThat(getUser(user.getId()).getAdditionalInfo().get("userActivated").asBoolean()).isTrue();
+    }
+
+    @Test
+    public void testActivationLinkMaxTtlExposedInSecuritySettings() throws Exception {
+        loginSysAdmin();
+        SecuritySettings securitySettings = doGet("/api/admin/securitySettings", SecuritySettings.class);
+        assertThat(securitySettings.getMaxActivationLinkTtl()).isEqualTo(720);
+    }
+
+    @Test
+    public void testActivationLinkTtlAtMaxIsAllowed() throws Exception {
+        loginSysAdmin();
+        SecuritySettings securitySettings = doGet("/api/admin/securitySettings", SecuritySettings.class);
+        securitySettings.setUserActivationTokenTtl(720);
+        doPost("/api/admin/securitySettings", securitySettings).andExpect(status().isOk());
+    }
+
+    @Test
+    public void testActivationLinkTtlExceedsMax() throws Exception {
+        loginSysAdmin();
+        SecuritySettings securitySettings = doGet("/api/admin/securitySettings", SecuritySettings.class);
+        securitySettings.setUserActivationTokenTtl(721);
+        doPost("/api/admin/securitySettings", securitySettings).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    public void testActivationLinkMaxTtlIsReadOnlyOnSave() throws Exception {
+        loginSysAdmin();
+        SecuritySettings securitySettings = doGet("/api/admin/securitySettings", SecuritySettings.class);
+        // a client-supplied max is ignored: the server keeps its configured cap, so a TTL within that cap is accepted
+        securitySettings.setMaxActivationLinkTtl(1);
+        securitySettings.setUserActivationTokenTtl(100);
+        doPost("/api/admin/securitySettings", securitySettings).andExpect(status().isOk());
+        SecuritySettings updated = doGet("/api/admin/securitySettings", SecuritySettings.class);
+        assertThat(updated.getMaxActivationLinkTtl()).isEqualTo(720);
     }
 
     @Test
