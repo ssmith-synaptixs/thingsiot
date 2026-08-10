@@ -20,13 +20,14 @@ import org.thingsboard.server.common.data.edge.EdgeInstructions;
 import org.thingsboard.server.common.data.id.EdgeId;
 import org.thingsboard.server.common.data.id.TenantId;
 
+import java.util.List;
 import java.util.Map;
 
 public interface EdgeUpgradeInstructionsService {
 
     EdgeInstructions getUpgradeInstructions(String edgeVersion, String upgradeMethod);
 
-    void updateInstructionMap(Map<String, EdgeUpgradeInfo> upgradeVersions);
+    void updateVersionGraph(Map<String, List<EdgeUpgradeInfo>> versionGraph);
 
     void setPlatformEdgeVersion(String version);
 
