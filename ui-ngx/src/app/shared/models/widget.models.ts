@@ -53,6 +53,12 @@ import { FormProperty, jsonFormSchemaToFormProperties } from '@shared/models/dyn
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { TbUnit } from '@shared/models/unit.models';
 import { ImageResourceInfo } from '@shared/models/resource.models';
+import {
+  GetLocationDescriptor,
+  MobileLocationResult,
+  SaveBrowserLocationDescriptor,
+  StartLiveLocationDescriptor
+} from '@shared/models/location.models';
 
 export enum widgetType {
   timeseries = 'timeseries',
@@ -619,7 +625,8 @@ export enum WidgetActionType {
   customPretty = 'customPretty',
   mobileAction = 'mobileAction',
   openURL = 'openURL',
-  placeMapItem = 'placeMapItem'
+  placeMapItem = 'placeMapItem',
+  saveBrowserLocation = 'saveBrowserLocation'
 }
 
 export enum WidgetMobileActionType {
@@ -630,6 +637,8 @@ export enum WidgetMobileActionType {
   scanQrCode = 'scanQrCode',
   makePhoneCall = 'makePhoneCall',
   getLocation = 'getLocation',
+  startLiveLocation = 'startLiveLocation',
+  stopLiveLocation = 'stopLiveLocation',
   takeScreenshot = 'takeScreenshot',
   deviceProvision = 'deviceProvision',
 }
@@ -680,6 +689,7 @@ export const widgetActionTypeTranslationMap = new Map<WidgetActionType, string>(
     [ WidgetActionType.mobileAction, 'widget-action.mobile-action' ],
     [ WidgetActionType.openURL, 'widget-action.open-URL' ],
     [ WidgetActionType.placeMapItem, 'widget-action.place-map-item' ],
+    [ WidgetActionType.saveBrowserLocation, 'widget-action.save-browser-location' ],
   ]
 );
 
@@ -692,6 +702,8 @@ export const widgetMobileActionTypeTranslationMap = new Map<WidgetMobileActionTy
     [ WidgetMobileActionType.scanQrCode, 'widget-action.mobile.scan-qr-code' ],
     [ WidgetMobileActionType.makePhoneCall, 'widget-action.mobile.make-phone-call' ],
     [ WidgetMobileActionType.getLocation, 'widget-action.mobile.get-location' ],
+    [ WidgetMobileActionType.startLiveLocation, 'widget-action.mobile.start-live-location' ],
+    [ WidgetMobileActionType.stopLiveLocation, 'widget-action.mobile.stop-live-location' ],
     [ WidgetMobileActionType.takeScreenshot, 'widget-action.mobile.take-screenshot' ],
     [ WidgetMobileActionType.deviceProvision, 'widget-action.mobile.device-provision' ]
   ]
@@ -719,11 +731,6 @@ export interface MobileImageResult {
 export interface MobileQrCodeResult {
   code: string;
   format: string;
-}
-
-export interface MobileLocationResult {
-  latitude: number;
-  longitude: number;
 }
 
 export interface MobileDeviceProvisionResult {
@@ -769,15 +776,12 @@ export interface MakePhoneCallDescriptor extends ProcessLaunchResultDescriptor {
   getPhoneNumberFunction: TbFunction;
 }
 
-export interface GetLocationDescriptor {
-  processLocationFunction: TbFunction;
-}
-
 export type WidgetMobileActionDescriptors = ProcessImageDescriptor &
                                             LaunchMapDescriptor &
                                             ScanQrCodeDescriptor &
                                             MakePhoneCallDescriptor &
                                             GetLocationDescriptor &
+                                            StartLiveLocationDescriptor &
                                             ProvisionSuccessDescriptor;
 
 export interface WidgetMobileActionDescriptor extends WidgetMobileActionDescriptors {
@@ -820,6 +824,7 @@ export interface WidgetAction extends CustomActionDescriptor {
   url?: string;
   mapItemType?: MapItemType;
   mapItemTooltips?: MapItemTooltips;
+  saveBrowserLocation?: SaveBrowserLocationDescriptor;
 }
 
 export interface MapItemTooltips {

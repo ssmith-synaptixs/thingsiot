@@ -36,6 +36,7 @@ import {
   widgetActionTypeTranslationMap,
   widgetType
 } from '@shared/models/widget.models';
+import { defaultSaveBrowserLocationDescriptor } from '@shared/models/location.models';
 import { WidgetService } from '@core/http/widget.service';
 import { WidgetActionCallbacks } from '@home/components/widget/action/manage-widget-actions.component.models';
 import { map, mergeMap, share, startWith, takeUntil, tap } from 'rxjs/operators';
@@ -313,6 +314,13 @@ export class WidgetActionComponent implements ControlValueAccessor, OnInit, Vali
           this.actionTypeFormGroup.addControl(
             'mobileAction',
             this.fb.control(action ? action.mobileAction : null, [Validators.required])
+          );
+          break;
+        case WidgetActionType.saveBrowserLocation:
+          this.actionTypeFormGroup.addControl(
+            'saveBrowserLocation',
+            this.fb.control(action?.saveBrowserLocation ?? defaultSaveBrowserLocationDescriptor(),
+              [Validators.required])
           );
           break;
         case WidgetActionType.openURL:

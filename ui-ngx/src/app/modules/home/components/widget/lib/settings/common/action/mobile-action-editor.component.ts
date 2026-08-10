@@ -30,8 +30,17 @@ import {
   WidgetActionType,
   WidgetMobileActionDescriptor,
   WidgetMobileActionType,
-  widgetMobileActionTypeTranslationMap,
+  widgetMobileActionTypeTranslationMap
 } from '@shared/models/widget.models';
+import {
+  defaultLocationKeyMappings,
+  getLocationKeys,
+  liveLocationKeys,
+  MobileActionLocationAccuracy,
+  mobileActionLocationAccuracyHintMap,
+  mobileActionLocationAccuracyTranslationMap,
+  MobileActionAttributeSource
+} from '@shared/models/location.models';
 import { CustomActionEditorCompleter } from '@home/components/widget/lib/settings/common/action/custom-action.models';
 import {
   getDefaultGetLocationFunction,
@@ -42,12 +51,17 @@ import {
   getDefaultProcessImageFunction,
   getDefaultProcessLaunchResultFunction,
   getDefaultProcessLocationFunction,
+  getDefaultProcessLocationWithSaveFunction,
+  getDefaultStartLiveLocationResultFunction,
+  getDefaultStopLiveLocationResultFunction,
   getDefaultProcessQrCodeFunction,
   getDefaultProvisionSuccessFunction
 } from '@home/components/widget/lib/settings/common/action/mobile-action-editor.models';
 import { WidgetService } from '@core/http/widget.service';
 import { TbFunction } from '@shared/models/js-function.models';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { WidgetActionCallbacks } from '@home/components/widget/action/manage-widget-actions.component.models';
+import { isDefinedAndNotNull } from '@core/utils';
 
 @Component({
     selector: 'tb-mobile-action-editor',
@@ -79,6 +93,17 @@ export class MobileActionEditorComponent implements ControlValueAccessor, OnInit
   provisionTypes = Object.values(ProvisionType);
   provisionTypeTranslationMap = provisionTypeTranslationMap;
 
+  locationAccuracies = Object.values(MobileActionLocationAccuracy);
+  locationAccuracyTranslations = mobileActionLocationAccuracyTranslationMap;
+  locationAccuracyHints = mobileActionLocationAccuracyHintMap;
+  getLocationKeys = getLocationKeys;
+  liveLocationKeys = liveLocationKeys;
+  protected readonly liveLocationLimits = {
+    distanceFilterMeters: {enabled: false, defaultValue: 10},
+    intervalSeconds: {enabled: false, defaultValue: 30},
+    maxDurationSeconds: {enabled: false, defaultValue: 3600}
+  };
+
   private requiredValue: boolean;
   get required(): boolean {
     return this.requiredValue;
@@ -90,6 +115,9 @@ export class MobileActionEditorComponent implements ControlValueAccessor, OnInit
 
   @Input()
   disabled: boolean;
+
+  @Input()
+  callbacks: WidgetActionCallbacks;
 
   private propagateChange = (_v: any) => { };
 
@@ -273,7 +301,7 @@ export class MobileActionEditorComponent implements ControlValueAccessor, OnInit
         case WidgetMobileActionType.getLocation:
           let processLocationFunction = action?.processLocationFunction;
           if (changed) {
-            const defaultProcessLocationFunction = getDefaultProcessLocationFunction();
+            const defaultProcessLocationFunction = this.defaultProcessLocationFunction(action?.saveToEntity);
             if (defaultProcessLocationFunction !== processLocationFunction) {
               processLocationFunction = defaultProcessLocationFunction;
             }
@@ -281,6 +309,53 @@ export class MobileActionEditorComponent implements ControlValueAccessor, OnInit
           this.mobileActionTypeFormGroup.addControl(
             'processLocationFunction',
             this.fb.control(processLocationFunction, [Validators.required])
+          );
+          this.mobileActionTypeFormGroup.addControl(
+            'saveToEntity',
+            this.fb.control(action?.saveToEntity || false, [])
+          );
+          this.mobileActionTypeFormGroup.get('saveToEntity').valueChanges.pipe(
+            takeUntilDestroyed(this.destroyRef)
+          ).subscribe((saveToEntity: boolean) => {
+            const control = this.mobileActionTypeFormGroup.get('processLocationFunction');
+            if (!control.value || control.value === this.defaultProcessLocationFunction(!saveToEntity)) {
+              control.setValue(this.defaultProcessLocationFunction(saveToEntity));
+            }
+          });
+          this.addLocationTargetControls(action);
+          break;
+        case WidgetMobileActionType.startLiveLocation:
+          processLaunchResultFunction = action?.processLaunchResultFunction;
+          if (changed) {
+            const defaultStartLiveLocationResultFunction = getDefaultStartLiveLocationResultFunction();
+            if (defaultStartLiveLocationResultFunction !== processLaunchResultFunction) {
+              processLaunchResultFunction = defaultStartLiveLocationResultFunction;
+            }
+          }
+          this.addLocationTargetControls(action);
+          this.mobileActionTypeFormGroup.addControl(
+            'accuracy',
+            this.fb.control(action?.accuracy || MobileActionLocationAccuracy.BALANCED, [])
+          );
+          this.addLiveLocationLimitControl('distanceFilterMeters', action?.distanceFilterMeters);
+          this.addLiveLocationLimitControl('intervalSeconds', action?.intervalSeconds);
+          this.addLiveLocationLimitControl('maxDurationSeconds', action?.maxDurationSeconds);
+          this.mobileActionTypeFormGroup.addControl(
+            'processLaunchResultFunction',
+            this.fb.control(processLaunchResultFunction, [])
+          );
+          break;
+        case WidgetMobileActionType.stopLiveLocation:
+          processLaunchResultFunction = action?.processLaunchResultFunction;
+          if (changed) {
+            const defaultStopLiveLocationResultFunction = getDefaultStopLiveLocationResultFunction();
+            if (defaultStopLiveLocationResultFunction !== processLaunchResultFunction) {
+              processLaunchResultFunction = defaultStopLiveLocationResultFunction;
+            }
+          }
+          this.mobileActionTypeFormGroup.addControl(
+            'processLaunchResultFunction',
+            this.fb.control(processLaunchResultFunction, [])
           );
           break;
         case WidgetMobileActionType.deviceProvision:
@@ -306,6 +381,42 @@ export class MobileActionEditorComponent implements ControlValueAccessor, OnInit
     ).subscribe(() => {
       this.updateModel();
     });
+  }
+
+  toggleLiveLocationLimit(controlName: keyof typeof this.liveLocationLimits, enabled: boolean) {
+    const limit = this.liveLocationLimits[controlName];
+    limit.enabled = enabled;
+    const control = this.mobileActionTypeFormGroup.get(controlName);
+    if (enabled) {
+      control.enable({emitEvent: false});
+      control.patchValue(limit.defaultValue);
+    } else {
+      control.patchValue(null, {emitEvent: false});
+      control.disable();
+    }
+  }
+
+  private addLiveLocationLimitControl(controlName: keyof typeof this.liveLocationLimits, value: number | undefined) {
+    this.mobileActionTypeFormGroup.addControl(
+      controlName,
+      this.fb.control({value: value ?? null, disabled: !isDefinedAndNotNull(value)}, [])
+    );
+    this.liveLocationLimits[controlName].enabled = isDefinedAndNotNull(value);
+  }
+
+  private defaultProcessLocationFunction(saveToEntity?: boolean): TbFunction {
+    return saveToEntity ? getDefaultProcessLocationWithSaveFunction() : getDefaultProcessLocationFunction();
+  }
+
+  private addLocationTargetControls(action?: WidgetMobileActionDescriptor) {
+    this.mobileActionTypeFormGroup.addControl(
+      'targetEntity',
+      this.fb.control(action?.targetEntity ?? {type: MobileActionAttributeSource.CURRENT_ENTITY}, [])
+    );
+    this.mobileActionTypeFormGroup.addControl(
+      'keys',
+      this.fb.control(action?.keys?.length ? action.keys : defaultLocationKeyMappings(), [])
+    );
   }
 
   getActionConfigs() {
@@ -353,6 +464,25 @@ export class MobileActionEditorComponent implements ControlValueAccessor, OnInit
           helpId: 'widget/action/mobile_process_launch_result_fn'
         });
         break;
+      case this.mobileActionType.startLiveLocation:
+        this.actionConfig.push({
+          title: 'widget-action.mobile.process-launch-result-function',
+          formControlName: 'processLaunchResultFunction',
+          functionName: 'processLaunchResult',
+          functionArgs: ['launched', '$event', 'widgetContext', 'entityId', 'entityName', 'additionalParams', 'entityLabel',
+            'trackingInfo'],
+          helpId: 'widget/action/mobile_process_launch_result_fn'
+        });
+        break;
+      case this.mobileActionType.stopLiveLocation:
+        this.actionConfig.push({
+          title: 'widget-action.mobile.process-launch-result-function',
+          formControlName: 'processLaunchResultFunction',
+          functionName: 'processLaunchResult',
+          functionArgs: ['launched', '$event', 'widgetContext', 'entityId', 'entityName', 'additionalParams', 'entityLabel'],
+          helpId: 'widget/action/mobile_process_launch_result_fn'
+        });
+        break;
       case this.mobileActionType.takePhoto:
       case this.mobileActionType.takePictureFromGallery:
       case this.mobileActionType.takeScreenshot:
@@ -378,7 +508,8 @@ export class MobileActionEditorComponent implements ControlValueAccessor, OnInit
           title: 'widget-action.mobile.process-location-function',
           formControlName: 'processLocationFunction',
           functionName: 'processLocation',
-          functionArgs: ['latitude', 'longitude', '$event', 'widgetContext', 'entityId', 'entityName', 'additionalParams', 'entityLabel'],
+          functionArgs: ['latitude', 'longitude', '$event', 'widgetContext', 'entityId', 'entityName', 'additionalParams', 'entityLabel',
+            'saveInfo'],
           helpId: 'widget/action/mobile_process_location_fn'
         });
         break;

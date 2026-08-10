@@ -52,10 +52,12 @@ import {
   widgetType,
   WidgetTypeParameters
 } from '@shared/models/widget.models';
+import { LiveTrackingSaveInfo } from '@shared/models/location.models';
 import { PageComponent } from '@shared/components/page.component';
 import { Store } from '@ngrx/store';
 import { AppState } from '@core/core.state';
 import { UtilsService } from '@core/services/utils.service';
+import { LocationService } from '@core/services/location.service';
 import { forkJoin, Observable, of, ReplaySubject, Subscription, throwError } from 'rxjs';
 import {
   deepClone,
@@ -216,6 +218,7 @@ export class WidgetComponent extends PageComponent implements OnInit, OnChanges,
               private entityDataService: EntityDataService,
               private alarmDataService: AlarmDataService,
               private translate: TranslateService,
+              private locationService: LocationService,
               private utils: UtilsService,
               private dashboardUtils: DashboardUtilsService,
               private mobileService: MobileService,
@@ -1216,6 +1219,9 @@ export class WidgetComponent extends PageComponent implements OnInit, OnChanges,
         const mobileAction = descriptor.mobileAction;
         this.handleMobileAction($event, mobileAction, entityId, entityName, additionalParams, entityLabel);
         break;
+      case WidgetActionType.saveBrowserLocation:
+        this.locationService.saveBrowserLocation(this.widgetContext, descriptor.saveBrowserLocation, entityId);
+        break;
     }
   }
 
@@ -1231,7 +1237,11 @@ export class WidgetComponent extends PageComponent implements OnInit, OnChanges,
         break;
       case WidgetMobileActionType.scanQrCode:
       case WidgetMobileActionType.getLocation:
+      case WidgetMobileActionType.stopLiveLocation:
         argsObservable = of([]);
+        break;
+      case WidgetMobileActionType.startLiveLocation:
+        argsObservable = this.locationService.liveTrackingArgs(this.widgetContext, mobileAction, entityId);
         break;
       case WidgetMobileActionType.deviceProvision:
         argsObservable = of([mobileAction.provisionType]);
@@ -1371,37 +1381,41 @@ export class WidgetComponent extends PageComponent implements OnInit, OnChanges,
                     case WidgetMobileActionType.getLocation:
                       const latitude = actionResult.latitude;
                       const longitude = actionResult.longitude;
-                      if (isNotEmptyTbFunction(mobileAction.processLocationFunction)) {
-                        compileTbFunction(this.http, mobileAction.processLocationFunction, 'latitude', 'longitude', '$event', 'widgetContext', 'entityId',
-                          'entityName', 'additionalParams', 'entityLabel').subscribe(
-                          {
-                            next: (compiled) => {
-                              try {
-                                compiled.execute(latitude, longitude, $event, this.widgetContext,
-                                  entityId, entityName, additionalParams, entityLabel);
-                              } catch (e) {
-                                console.error(e);
-                              }
-                            },
-                            error: (err) => {
-                              console.error(err);
-                            }
+                      if (mobileAction.saveToEntity) {
+                        this.locationService.saveMobileActionLocation(this.widgetContext, mobileAction,
+                          actionResult, entityId).subscribe({
+                          next: (saveInfo) => {
+                            this.executeProcessLocationFunction(mobileAction, latitude, longitude, $event,
+                              entityId, entityName, additionalParams, entityLabel, saveInfo);
+                          },
+                          error: (err) => {
+                            this.handleWidgetMobileActionError(this.translate.instant('widget-action.mobile.location-save-failed',
+                              {error: err?.message}), $event, mobileAction, entityId, entityName, additionalParams, entityLabel);
                           }
-                        );
+                        });
+                      } else {
+                        this.executeProcessLocationFunction(mobileAction, latitude, longitude, $event,
+                          entityId, entityName, additionalParams, entityLabel);
                       }
                       break;
                     case WidgetMobileActionType.mapDirection:
                     case WidgetMobileActionType.mapLocation:
                     case WidgetMobileActionType.makePhoneCall:
+                    case WidgetMobileActionType.startLiveLocation:
+                    case WidgetMobileActionType.stopLiveLocation:
                       const launched = actionResult.launched;
+                      let trackingInfo: LiveTrackingSaveInfo = null;
+                      if (type === WidgetMobileActionType.startLiveLocation) {
+                        trackingInfo = this.locationService.liveTrackingInfo(args[0]);
+                      }
                       if (isNotEmptyTbFunction(mobileAction.processLaunchResultFunction)) {
                         compileTbFunction(this.http, mobileAction.processLaunchResultFunction, 'launched', '$event', 'widgetContext', 'entityId',
-                          'entityName', 'additionalParams', 'entityLabel').subscribe(
+                          'entityName', 'additionalParams', 'entityLabel', 'trackingInfo').subscribe(
                           {
                             next: (compiled) => {
                               try {
                                 compiled.execute(launched, $event, this.widgetContext,
-                                  entityId, entityName, additionalParams, entityLabel);
+                                  entityId, entityName, additionalParams, entityLabel, trackingInfo);
                               } catch (e) {
                                 console.error(e);
                               }
@@ -1465,6 +1479,34 @@ export class WidgetComponent extends PageComponent implements OnInit, OnChanges,
           this.handleWidgetMobileActionError(errorMessage, $event, mobileAction, entityId, entityName, additionalParams, entityLabel);
         }
       });
+  }
+
+  private executeProcessLocationFunction(mobileAction: WidgetMobileActionDescriptor, latitude: number, longitude: number,
+                                         $event: Event, entityId?: EntityId, entityName?: string, additionalParams?: any,
+                                         entityLabel?: string, saveInfo?: LiveTrackingSaveInfo) {
+    if (!isNotEmptyTbFunction(mobileAction.processLocationFunction)) {
+      return;
+    }
+    const argNames = ['latitude', 'longitude', '$event', 'widgetContext', 'entityId', 'entityName', 'additionalParams', 'entityLabel'];
+    const args: any[] = [latitude, longitude, $event, this.widgetContext, entityId, entityName, additionalParams, entityLabel];
+    if (mobileAction.saveToEntity) {
+      argNames.push('saveInfo');
+      args.push(saveInfo);
+    }
+    compileTbFunction(this.http, mobileAction.processLocationFunction, ...argNames).subscribe(
+      {
+        next: (compiled) => {
+          try {
+            compiled.execute(...args);
+          } catch (e) {
+            console.error(e);
+          }
+        },
+        error: (err) => {
+          console.error(err);
+        }
+      }
+    );
   }
 
   private handleWidgetMobileActionError(error: string, $event: Event, mobileAction: WidgetMobileActionDescriptor,
